@@ -41,14 +41,19 @@ ENTITY_PATTERNS = [
     ("domain", re.compile(r"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b")),
     # query parameter names, including single-letter ones: "?q=", "&userId="
     ("param", re.compile(r"[?&][A-Za-z_][A-Za-z0-9_-]*=?")),
-    ("quoted", re.compile(r"`[^`\n]+`|\"[^\"\n]{1,80}\"")),
+    # JSON blobs and arrays must survive verbatim: the clause splitter turns
+    # the commas inside them into " ; " and silently corrupts the payload.
+    ("json", re.compile(r"\{[^{}\n]{0,800}\}|\[[^\[\]\n]{0,800}\]")),
+    # quoted snippets only: without the punctuation guard, an opening quote in
+    # prose pairs with the next unrelated quote and fabricates a fake entity
+    ("quoted", re.compile(r"`[^`\n]+`|\"[^\"\n，。：；{}]{1,60}\"")),
     ("number", re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?:%|ms|s|kb|mb|gb)?\b")),
 ]
 
 # Decoding only guards hard facts: acronyms and identifiers must stay reversible
 # so that "IDOR read" can come back as one concept.
 DECODE_GUARDS = [p for name, p in ENTITY_PATTERNS
-                 if name in {"url", "ipv4", "path", "quoted", "number", "domain", "param"}]
+                 if name in {"url", "ipv4", "path", "quoted", "number", "domain", "param", "json"}]
 
 # Filler that survives anywhere in a sentence, not just at the start.
 MID_FILLER = ["帮我", "麻烦你", "麻烦您", "麻烦", "我想要", "我想", "劳驾", "请问一下", "请问"]
@@ -130,12 +135,14 @@ class Babel:
             for src, dst in table:
                 if src in line.lower():
                     line = re.sub(re.escape(src), lambda _m, d=dst: f" {d} ", line, flags=re.I)
-        # 3. restore facts
-        for key, val in slots.items():
-            line = line.replace(key, val)
-        # 4. clause minimisation (level 2+; level 1 keeps original punctuation)
+        # 3. clause minimisation (level 2+; level 1 keeps original punctuation).
+        #    Runs while facts are still slots, so that commas inside JSON blobs,
+        #    arrays and quoted strings are never rewritten.
         if self.level >= 2:
             line = re.sub(r"[，,]\s*", " ; ", line)
+        # 4. restore facts
+        for key, val in slots.items():
+            line = line.replace(key, val)
         line = re.sub(r"\s*(?:并且|而且)\s*", " ∧ ", line)
         return line
 
@@ -187,7 +194,7 @@ class Babel:
         return "\n".join(out)
 
 
-FACT_KINDS = {"url", "ipv4", "path", "quoted", "number", "ident", "domain", "param"}
+FACT_KINDS = {"url", "ipv4", "path", "quoted", "number", "ident", "domain", "param", "json"}
 
 
 def entities(text: str, facts_only: bool = False) -> list[str]:
