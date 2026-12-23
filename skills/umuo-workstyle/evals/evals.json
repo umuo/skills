@@ -4,13 +4,13 @@
     {
       "id": 1,
       "prompt": "帮我用 Python 新建一个命令行工具，用来定时抓取几个 RSS 订阅源、按关键词过滤并输出 Markdown 汇总报告。不要把所有逻辑全塞在一个文件里。",
-      "expected_output": "先按轻量 SDD 明确范围与验收、简要做开源组件 spike（如 feedparser/httpx 等）与选型简表；使用 uv 初始化项目（pyproject.toml）并按 src/ 模块分层（cli/config/models/core/adapters），配合 type hints、ruff 与 pytest，交付前运行 check_style.py 无违规。",
+      "expected_output": "先按轻量 SDD 明确范围与验收、简要做开源组件 spike（如 feedparser/httpx 等）与选型简表；使用 uv 初始化项目（pyproject.toml）并按 src/ 模块分层（cli/config/models/core/adapters），配合 type hints、ruff 与 pytest，运行 check_style.py 无违规后，启动独立子 Agent 验收通过才交付。",
       "files": []
     },
     {
       "id": 2,
       "prompt": "给现有的 Spring Boot 订单模块加一个“取消订单”接口：已取消的直接幂等返回，已发货或已完成的拒绝取消，否则改为已取消并记录取消时间。顺便在 pom.xml 里给 maven-surefire-plugin 配一个 includes 过滤 *Test.java。",
-      "expected_output": "将取消状态校验与变更封装回 Order 领域对象而非在 Service 里写面向过程流水账；新增/修改的 Java 代码严格满足 4 空格缩进、所有 if 带 {} 并换行、类/接口带多行中文 Javadoc、无通配符导入；pom.xml 的 <includes> 与 <include> 分行逐级缩进；交付前运行 check_style.py --diff 通过。",
+      "expected_output": "将取消状态校验与变更封装回 Order 领域对象而非在 Service 里写面向过程流水账；新增/修改的 Java 代码严格满足 4 空格缩进、所有 if 带 {} 并换行、类/接口带多行中文 Javadoc、无通配符导入；pom.xml 的 <includes> 与 <include> 分行逐级缩进；运行单测和 check_style.py --diff 通过后，启动独立子 Agent 验收通过才交付。",
       "files": []
     },
     {
@@ -22,7 +22,7 @@
     {
       "id": 4,
       "prompt": "这个 React + TypeScript 页面组件已经 600 行了，里面同时发 fetch 请求、拼各种 any 字段、还写了一堆 if (!data) return; 卫语句，帮我重构得清爽些。",
-      "expected_output": "按 feature/职责拆出 types.ts、api.ts、hooks/ 与展示组件；去掉 any 改用清晰接口与判别联合类型；所有控制语句补齐 {} 并换行；交付前运行类型检查与 check_style.py --diff 通过。",
+      "expected_output": "按 feature/职责拆出 types.ts、api.ts、hooks/ 与展示组件；去掉 any 改用清晰接口与判别联合类型；所有控制语句补齐 {} 并换行；运行类型检查与 check_style.py --diff 通过后，启动独立子 Agent 验收通过才交付。",
       "files": []
     },
     {

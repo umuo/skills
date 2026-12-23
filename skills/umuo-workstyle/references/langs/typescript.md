@@ -59,7 +59,7 @@ function renderState<T>(state: FetchState<T>): void {
 - **注释规范**：复杂副作用、异步竞态、浏览器兼容或非显而易见的交互约束用中文注释说明原因；不为显而易见的属性赋值写废话注释。
 - **配置与敏感信息**：前端代码与构建产物天然对用户可见，绝不写入私有服务端密钥或本机绝对路径；环境差异通过 `import.meta.env` / `.env.example` 管理并说明默认值。
 
-## 4. 交付前检查
+## 4. 交付前检查与子 Agent 验收
 
 1. 运行项目已有的类型检查、Lint、测试与构建命令（如 `tsc --noEmit`、`eslint`、`vitest`、`build`）。
 2. 运行本技能自带的规范自检脚本扫描本次改动（排查无 `{}` 控制语句、Tab 缩进、隐私路径与密钥）：
@@ -67,3 +67,4 @@ function renderState<T>(state: FetchState<T>): void {
    python3 <skill-dir>/scripts/check_style.py --diff
    ```
 3. 页面改动结合真实视口（桌面 + 移动端）核对核心交互，不把“编译通过”当成“页面可用”。
+4. **启动独立子 Agent 验收**：把需求/验收标准、改动内容、构建测试结果与本卡片交给独立子 Agent 审查（核对需求完整性、组件分层、严格类型与规范）；拿到 `APPROVED` 才交付，否则继续修复、重测并复验。

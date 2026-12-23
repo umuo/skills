@@ -49,11 +49,12 @@ def filter_qualified_items(items: Sequence[Item], min_score: int = 60) -> list[I
 - **中文文档与注释**：模块、类及核心函数写清晰的中文 docstring 说明职责与边界；复杂逻辑用中文注释解释“为什么这样做”，不复述代码字面意思。
 - **测试默认 `pytest`**：针对核心业务规则、数据解析、状态变化与修复的 Bug 编写 `pytest` 用例（通过 `uv run pytest` 执行）。
 
-## 4. 交付前检查
+## 4. 交付前检查与子 Agent 验收
 
 1. 运行格式化与检查：`uv run ruff check .`（或项目配置的检查命令）以及 `uv run pytest`。
 2. 运行本技能自带的规范自检脚本排查 Tab 与隐私路径/密钥泄露：
    ```bash
    python3 <skill-dir>/scripts/check_style.py --diff
    ```
-3. 报告实际运行过的命令、通过结果及尚未覆盖的验证项。
+3. **启动独立子 Agent 验收**：把需求/验收标准、改动内容、测试结果与本卡片交给独立子 Agent 审查（核对需求完整性、模块拆分不“拉一坨”、测试有效性与规范）；拿到 `APPROVED` 才交付，否则继续修复、重测并复验。
+4. 报告实际运行过的命令、通过结果、验收轮次及尚未覆盖的验证项。

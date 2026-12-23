@@ -1,6 +1,6 @@
 interface:
   display_name: "umuo 的协作偏好"
-  short_description: "按语言与规模分层推进开发与文档（不手搓先找现成/新系统先 Spike 再设计编码、Python uv、Java OOP、TS 严格类型、自动规范自检）"
+  short_description: "按语言与规模分层推进开发与文档（先找现成/先 Spike、Python uv/Java OOP/TS 严格类型、规范自检与子 Agent 验收闭环）"
   default_prompt: "使用 $umuo-workstyle，按我的个人协作偏好完成当前任务。"
 policy:
   allow_implicit_invocation: true
