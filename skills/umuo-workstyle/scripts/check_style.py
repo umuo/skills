@@ -3,21 +3,21 @@
 
 零外部依赖（仅使用 Python 3 标准库），用于在交付前自动扫描改动中的硬性规范违规：
 - TAB_INDENT: 禁用 Tab 缩进（排除 Makefile、Go 等语法要求 Tab 的文件）
-- NO_BRACE_CONTROL: Java / JS / TS 控制语句缺少花括号
-- INLINE_CONTROL_BRACE: Java / JS / TS 控制语句花括号与语句体挤在同一行未换行
+- SPACE_INDENT: 默认 4 空格缩进（项目 .editorconfig / Prettier 锁定其他宽度时沿用）
+- NO_BRACE_CONTROL: Java / JS / TS / Kotlin / C# 等控制语句缺少花括号
+- INLINE_CONTROL_BRACE: 控制语句花括号与语句体挤在同一行未换行
 - JAVA_WILDCARD_IMPORT: Java 通配符导入（import xxx.*;）
 - JAVA_INLINE_ANNOTATION: Java 声明注解与类/接口/枚举/Record/方法挤在同一行
 - JAVA_SINGLE_LINE_JAVADOC: Java 类/接口/枚举/Record 使用单行 Javadoc
-- JAVA_MISSING_JAVADOC: Java 顶层类/接口/枚举/Record 缺少多行中文 Javadoc
+- JAVA_MISSING_JAVADOC: Java 类/接口/枚举/Record（含嵌套类型）缺少多行中文 Javadoc
 - JAVA_JAVADOC_FORMAT: Java 类 Javadoc 未独立换行或缺少中文说明
 - XML_INLINE_NESTING: XML 父子嵌套或兄弟标签挤在同一行
 - PRIVACY_LEAK: 公开文件中疑似包含本机绝对路径或真实密钥
 
 用法示例:
-    python3 <skill-dir>/scripts/check_style.py --diff
-    python3 <skill-dir>/scripts/check_style.py --staged
-    python3 <skill-dir>/scripts/check_style.py --base origin/master
     python3 <skill-dir>/scripts/check_style.py --cwd /path/to/repo --diff
+    python3 <skill-dir>/scripts/check_style.py --cwd /path/to/repo --staged
+    python3 <skill-dir>/scripts/check_style.py --cwd /path/to/repo --base origin/master
     python3 <skill-dir>/scripts/check_style.py src/ pom.xml
 """
 
@@ -34,21 +34,44 @@ from typing import Iterable
 
 # ---------- 常量与文件分类 ----------
 
-C_LIKE_EXTS = {".java", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+C_LIKE_EXTS = {
+    ".java",
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".mjs",
+    ".cjs",
+    ".kt",
+    ".kts",
+    ".cs",
+    ".cpp",
+    ".cc",
+    ".cxx",
+    ".c",
+    ".h",
+    ".hpp",
+    ".hh",
+}
 XML_EXTS = {".xml"}
+JS_TS_EXTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+INDENT_CHECK_EXTS = C_LIKE_EXTS | {".py", ".pyi"}
 TAB_EXEMPT_NAMES = {"Makefile", "makefile", "GNUmakefile", ".gitmodules"}
 TAB_EXEMPT_EXTS = {".mk", ".go", ".tsv", ".patch", ".diff"}
-SKIP_DIR_NAMES = {
+ALWAYS_SKIP_DIR_NAMES = {
     ".git",
     ".venv",
     "venv",
     "node_modules",
-    "target",
-    "build",
-    "dist",
     "__pycache__",
     ".idea",
     ".vscode",
+}
+OUTPUT_DIR_NAMES = {
+    "target",
+    "build",
+    "dist",
+    "out",
 }
 SKIP_FILE_NAMES = {
     "uv.lock",
@@ -83,6 +106,7 @@ PRIVACY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("本机 macOS 路径", re.compile(r"/Users/([A-Za-z0-9._-]+)/")),
     ("本机 Linux 路径", re.compile(r"/home/([A-Za-z0-9._-]+)/")),
     ("本机 Windows 路径", re.compile(r"[A-Za-z]:\\Users\\([A-Za-z0-9._-]+)\\")),
+    ("本机磁盘路径", re.compile(r"/Volumes/([A-Za-z0-9._\u4e00-\u9fff](?:[A-Za-z0-9._ \u4e00-\u9fff-]{0,39}[A-Za-z0-9._\u4e00-\u9fff-])?)/")),
     ("疑似 OpenAI/API 密钥", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b")),
     ("疑似 GitHub Token", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
     ("疑似 AWS Access Key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
@@ -131,11 +155,27 @@ def is_binary_bytes(raw: bytes) -> bool:
     return b"\x00" in raw[:4096]
 
 
-def should_skip_path(path: Path) -> bool:
-    """跳过构建产物、依赖目录与锁文件。"""
+def should_skip_path(path: Path, base_dir: Path | None = None) -> bool:
+    """跳过构建产物、依赖目录与锁文件。
+
+    优先按相对 `base_dir` 的路径判定，避免仓库本身位于 `build/`、`out/` 等父目录下时全仓被跳过；
+    任意位于 `src/` 下的 `build`/`target`/`dist`/`out`（如 `src/main/java/com/foo/build/`）视为源码包，不跳过。
+    """
     if path.name in SKIP_FILE_NAMES:
         return True
-    return any(part in SKIP_DIR_NAMES for part in path.parts)
+    rel_path = path
+    if base_dir is not None:
+        try:
+            rel_path = path.resolve().relative_to(base_dir.resolve())
+        except ValueError:
+            rel_path = path
+    dir_parts = rel_path.parts[:-1]
+    for idx, part in enumerate(dir_parts):
+        if part in ALWAYS_SKIP_DIR_NAMES:
+            return True
+        if part in OUTPUT_DIR_NAMES and "src" not in dir_parts[:idx]:
+            return True
+    return False
 
 
 def line_in_scope(line_no: int, changed_lines: set[int] | None) -> bool:
@@ -160,6 +200,284 @@ def check_tab_indent(path: Path, lines: list[str], changed_lines: set[int] | Non
                     line=idx,
                     rule="TAB_INDENT",
                     message="行首包含 Tab 缩进，请改用 4 个空格（或项目锁定的空格缩进）。",
+                    snippet=line.rstrip(),
+                )
+            )
+    return issues
+
+
+# ---------- 检查器 1b：空格缩进宽度 ----------
+
+def read_editorconfig_indent_size(path: Path) -> int | None:
+    """向上查找 .editorconfig 中的 indent_size（尊重 root = true，近处优先）。"""
+    resolved_size: int | None = None
+    for parent in [path.parent, *path.parents]:
+        config = parent / ".editorconfig"
+        if config.is_file():
+            try:
+                text = config.read_text(encoding="utf-8")
+            except OSError:
+                text = ""
+            size, is_root = _parse_editorconfig_indent_size(text, path)
+            if resolved_size is None and size is not None:
+                resolved_size = size
+            if resolved_size is not None or is_root:
+                break
+        if parent == parent.parent:
+            break
+    return resolved_size
+
+
+def _parse_editorconfig_indent_size(text: str, path: Path) -> tuple[int | None, bool]:
+    """解析 .editorconfig 中与当前文件匹配的 indent_size 及 root 标志。"""
+    suffix = path.suffix.lower()
+    current_section = ""
+    is_root = False
+    generic_size: int | None = None
+    specific_size: int | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current_section = line[1:-1].strip()
+            continue
+        if "=" not in line:
+            continue
+        key, value = [part.strip() for part in line.split("=", 1)]
+        if not current_section:
+            if key.lower() == "root" and value.lower() == "true":
+                is_root = True
+            continue
+        if not _editorconfig_section_matches(current_section, path.name, suffix):
+            continue
+        if key == "indent_size" and value.isdigit():
+            if current_section == "*":
+                generic_size = int(value)
+            else:
+                specific_size = int(value)
+    return (specific_size if specific_size is not None else generic_size), is_root
+
+
+def _editorconfig_section_matches(section: str, filename: str, suffix: str) -> bool:
+    """判断 editorconfig 节名是否匹配当前文件。"""
+    if section == "*":
+        return True
+    if section == filename or section == f"*{suffix}":
+        return True
+    if section.startswith("*.{") and section.endswith("}"):
+        candidates = {item.strip() for item in section[3:-1].split(",")}
+        return suffix.lstrip(".") in candidates or filename in candidates
+    return False
+
+
+def read_prettier_indent_size(path: Path) -> int | None:
+    """对前端 JS/TS 文件，向上查找 Prettier 配置中的 tabWidth（未显式指定时按 Prettier 默认 2 返回）。"""
+    if path.suffix.lower() not in JS_TS_EXTS:
+        return None
+    for parent in [path.parent, *path.parents]:
+        for name in (".prettierrc", ".prettierrc.json"):
+            cfg = parent / name
+            if cfg.is_file():
+                try:
+                    data = json.loads(cfg.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    data = None
+                if isinstance(data, dict):
+                    tab_width = data.get("tabWidth")
+                    if isinstance(tab_width, int) and not isinstance(tab_width, bool):
+                        return tab_width
+                    return 2
+        for yml_name in (".prettierrc.yml", ".prettierrc.yaml"):
+            cfg = parent / yml_name
+            if cfg.is_file():
+                try:
+                    text = cfg.read_text(encoding="utf-8")
+                except OSError:
+                    text = ""
+                match = re.search(r"^\s*tabWidth\s*:\s*(\d+)\s*$", text, re.MULTILINE)
+                return int(match.group(1)) if match else 2
+        pkg = parent / "package.json"
+        if pkg.is_file():
+            try:
+                data = json.loads(pkg.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                data = None
+            if isinstance(data, dict):
+                prettier_cfg = data.get("prettier")
+                if isinstance(prettier_cfg, dict):
+                    tab_width = prettier_cfg.get("tabWidth")
+                    if isinstance(tab_width, int) and not isinstance(tab_width, bool):
+                        return tab_width
+                    return 2
+        if parent == parent.parent:
+            break
+    return None
+
+
+def _scan_skip_indent_lines(text: str, is_python: bool) -> set[int]:
+    """收集不适合做倍距缩进检查的行号（多行字符串、块注释内部与未闭合括号/显式续行）。"""
+    skip_lines: set[int] = set()
+    n = len(text)
+    i = 0
+    line = 1
+    paren_depth = 0
+    in_triple: str | None = None
+    in_backtick = False
+    in_block_comment = False
+
+    def mark_line_start(cur_line: int) -> None:
+        if in_triple is not None or in_backtick or in_block_comment or paren_depth > 0:
+            skip_lines.add(cur_line)
+
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            line += 1
+            i += 1
+            mark_line_start(line)
+            continue
+
+        if in_block_comment:
+            if ch == "*" and i + 1 < n and text[i + 1] == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+
+        if in_triple is not None:
+            if ch == "\\":
+                if i + 1 < n and text[i + 1] == "\n":
+                    line += 1
+                    mark_line_start(line)
+                i += 2
+                continue
+            if text.startswith(in_triple, i):
+                in_triple = None
+                i += 3
+                continue
+            i += 1
+            continue
+
+        if in_backtick:
+            if ch == "\\":
+                if i + 1 < n and text[i + 1] == "\n":
+                    line += 1
+                    mark_line_start(line)
+                i += 2
+                continue
+            if ch == "`":
+                in_backtick = False
+            i += 1
+            continue
+
+        if is_python:
+            if ch == "#":
+                end = text.find("\n", i)
+                i = n if end == -1 else end
+                continue
+            if ch == "\\" and i + 1 < n and text[i + 1] == "\n":
+                line += 1
+                skip_lines.add(line)
+                i += 2
+                continue
+            if text.startswith('"""', i) or text.startswith("'''", i):
+                in_triple = text[i : i + 3]
+                i += 3
+                continue
+            if ch in ('"', "'"):
+                quote = ch
+                i += 1
+                while i < n and text[i] != "\n":
+                    if text[i] == "\\":
+                        if i + 1 < n and text[i + 1] == "\n":
+                            line += 1
+                            skip_lines.add(line)
+                        i += 2
+                        continue
+                    if text[i] == quote:
+                        i += 1
+                        break
+                    i += 1
+                continue
+        else:
+            if ch == "/" and i + 1 < n and text[i + 1] == "/":
+                end = text.find("\n", i)
+                i = n if end == -1 else end
+                continue
+            if ch == "/" and i + 1 < n and text[i + 1] == "*":
+                in_block_comment = True
+                i += 2
+                continue
+            if text.startswith('"""', i):
+                in_triple = '"""'
+                i += 3
+                continue
+            if ch == "`":
+                in_backtick = True
+                i += 1
+                continue
+            if ch in ('"', "'"):
+                quote = ch
+                i += 1
+                while i < n and text[i] != "\n":
+                    if text[i] == "\\":
+                        if i + 1 < n and text[i + 1] == "\n":
+                            line += 1
+                            skip_lines.add(line)
+                        i += 2
+                        continue
+                    if text[i] == quote:
+                        i += 1
+                        break
+                    i += 1
+                continue
+
+        open_chars = ("(", "[", "{") if is_python else ("(", "[")
+        close_chars = (")", "]", "}") if is_python else (")", "]")
+        if ch in open_chars:
+            paren_depth += 1
+        elif ch in close_chars and paren_depth > 0:
+            paren_depth -= 1
+        i += 1
+
+    return skip_lines
+
+
+def check_space_indent(path: Path, text: str, lines: list[str], changed_lines: set[int] | None) -> list[Issue]:
+    """检查代码文件是否遵循默认 4 空格或项目锁定的缩进宽度。"""
+    suffix = path.suffix.lower()
+    if suffix not in INDENT_CHECK_EXTS:
+        return []
+    expected = read_editorconfig_indent_size(path)
+    if expected is None:
+        expected = read_prettier_indent_size(path)
+    if expected is None:
+        expected = 4
+    if expected <= 1:
+        return []
+
+    skip_lines = _scan_skip_indent_lines(text, is_python=suffix in {".py", ".pyi"})
+    issues: list[Issue] = []
+    for idx, line in enumerate(lines, start=1):
+        if not line_in_scope(idx, changed_lines) or idx in skip_lines:
+            continue
+        if not line.strip() or line.startswith("\t"):
+            continue
+        stripped = line.lstrip(" ")
+        if stripped.startswith(("*", "//", "#", "/*", "<!--")):
+            continue
+        leading = len(line) - len(stripped)
+        if leading == 0:
+            continue
+        if leading % expected != 0:
+            issues.append(
+                Issue(
+                    file=str(path),
+                    line=idx,
+                    rule="SPACE_INDENT",
+                    message=f"缩进宽度为 {leading} 个空格，默认应按 {expected} 空格一级缩进（项目锁定除外）。",
                     snippet=line.rstrip(),
                 )
             )
@@ -279,8 +597,8 @@ def check_control_braces(path: Path, text: str, lines: list[str], changed_lines:
         if not line_in_scope(tok.line, changed_lines):
             continue
 
-        # 排除属性访问（如 obj.if / obj.do）或标签名（如 else:）
-        if idx > 0 and tokens[idx - 1].kind == "punct" and tokens[idx - 1].value in {".", ":"}:
+        # 排除属性访问（如 obj.if / obj.do）、标签名（如 else:）与 C/C++/C# 预处理指令（如 #if / #else）
+        if idx > 0 and tokens[idx - 1].kind == "punct" and tokens[idx - 1].value in {".", ":", "#"}:
             continue
         if idx + 1 < count and tokens[idx + 1].kind == "punct" and tokens[idx + 1].value == ":":
             continue
@@ -373,32 +691,115 @@ def check_control_braces(path: Path, text: str, lines: list[str], changed_lines:
 
 # ---------- 检查器 3：Java 通配符导入与类多行中文 Javadoc ----------
 
-def check_java_rules(path: Path, lines: list[str], changed_lines: set[int] | None) -> list[Issue]:
-    """检查 Java 通配符导入与类/接口/枚举/Record 的多行中文 Javadoc。"""
+def _strip_java_non_code_lines(text: str) -> list[str]:
+    """逐字符剥离 Java 注释、普通字符串、字符字面量与文本块内容，保持与原文严格行号对齐。"""
+    out: list[str] = []
+    n = len(text)
+    i = 0
+    in_block_comment = False
+    in_text_block = False
+
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            out.append("\n")
+            i += 1
+            continue
+
+        if in_block_comment:
+            if ch == "*" and i + 1 < n and text[i + 1] == "/":
+                in_block_comment = False
+                out.append("  ")
+                i += 2
+                continue
+            out.append(" ")
+            i += 1
+            continue
+
+        if in_text_block:
+            # 正确处理 JEP 378 文本块内的转义序列（如 \""" 与 \\）
+            if ch == "\\":
+                if i + 1 < n and text[i + 1] == "\n":
+                    out.append(" \n")
+                    i += 2
+                    continue
+                out.append("  ")
+                i += 2
+                continue
+            if text.startswith('"""', i):
+                in_text_block = False
+                out.append("   ")
+                i += 3
+                continue
+            out.append(" ")
+            i += 1
+            continue
+
+        # 单行注释
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            end = text.find("\n", i)
+            if end == -1:
+                out.append(" " * (n - i))
+                break
+            out.append(" " * (end - i))
+            i = end
+            continue
+
+        # 块注释
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            in_block_comment = True
+            out.append("  ")
+            i += 2
+            continue
+
+        # Java 文本块起点 """
+        if text.startswith('"""', i):
+            in_text_block = True
+            out.append("   ")
+            i += 3
+            continue
+
+        # 普通字符串与字符字面量（保留引号外的声明注解括号结构）
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(quote)
+            i += 1
+            while i < n and text[i] != "\n":
+                if text[i] == "\\":
+                    out.append("  ")
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    out.append(quote)
+                    i += 1
+                    break
+                out.append(" ")
+                i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out).splitlines()
+
+
+def check_java_rules(path: Path, text: str, lines: list[str], changed_lines: set[int] | None) -> list[Issue]:
+    """检查 Java 通配符导入、声明注解独立成行与类/接口/枚举/Record 的多行中文 Javadoc。"""
     if path.suffix.lower() != ".java":
         return []
     if path.name in {"package-info.java", "module-info.java"}:
         return []
 
+    code_lines = _strip_java_non_code_lines(text)
     issues: list[Issue] = []
-    in_block_comment = False
 
-    for idx, raw_line in enumerate(lines, start=1):
-        stripped = raw_line.strip()
-
-        # 维护块注释状态，避免把注释里的示例代码当成真实 import 或类声明
-        if in_block_comment:
-            if "*/" in stripped:
-                in_block_comment = False
-            continue
-        if stripped.startswith("/*"):
-            if "*/" not in stripped[2:]:
-                in_block_comment = True
-            continue
-        if stripped.startswith("//"):
+    for idx, code_line in enumerate(code_lines, start=1):
+        raw_line = lines[idx - 1]
+        stripped = code_line.strip()
+        if not stripped:
             continue
 
-        if JAVA_WILDCARD_IMPORT_RE.match(raw_line) and line_in_scope(idx, changed_lines):
+        if JAVA_WILDCARD_IMPORT_RE.match(code_line) and line_in_scope(idx, changed_lines):
             issues.append(
                 Issue(
                     file=str(path),
@@ -424,15 +825,13 @@ def check_java_rules(path: Path, lines: list[str], changed_lines: set[int] | Non
                     )
                 )
 
-        # 仅检查未缩进的顶层类型声明（避免误伤方法内局部类或注释文本）
-        if raw_line and not raw_line[0].isspace():
-            match = JAVA_TYPE_DECL_RE.match(stripped)
-            if not match:
-                continue
-            type_name = match.group(1)
-            doc_issue = _inspect_type_javadoc(path, lines, idx, type_name, changed_lines)
-            if doc_issue is not None:
-                issues.append(doc_issue)
+        match = JAVA_TYPE_DECL_RE.match(stripped)
+        if not match:
+            continue
+        type_name = match.group(1)
+        doc_issue = _inspect_type_javadoc(path, lines, idx, type_name, changed_lines)
+        if doc_issue is not None:
+            issues.append(doc_issue)
 
     return issues
 
@@ -728,8 +1127,8 @@ def run_git(args: list[str], cwd: Path) -> str:
     return proc.stdout
 
 
-def collect_git_targets(mode: str, base: str | None, cwd: Path) -> dict[Path, set[int] | None]:
-    """根据 git 模式收集待检查文件及其改动行集合。"""
+def collect_git_targets(mode: str, base: str | None, cwd: Path) -> tuple[Path, dict[Path, set[int] | None]]:
+    """根据 git 模式收集仓库根目录及待检查文件与改动行集合。"""
     try:
         repo_root = Path(run_git(["rev-parse", "--show-toplevel"], cwd).strip())
     except RuntimeError as exc:
@@ -745,7 +1144,7 @@ def collect_git_targets(mode: str, base: str | None, cwd: Path) -> dict[Path, se
             full = repo_root / rel_path
             if full.is_file():
                 targets[full] = line_set
-        return targets
+        return repo_root, targets
 
     diff_args = ["diff", "-U0", "--no-color"]
     if base:
@@ -773,28 +1172,30 @@ def collect_git_targets(mode: str, base: str | None, cwd: Path) -> dict[Path, se
         if full.is_file():
             targets[full] = None
 
-    return targets
+    return repo_root, targets
 
 
-def collect_path_targets(raw_paths: Iterable[str]) -> dict[Path, set[int] | None]:
-    """收集显式指定的文件或目录。"""
-    targets: dict[Path, set[int] | None] = {}
+def collect_path_targets(raw_paths: Iterable[str]) -> dict[Path, tuple[set[int] | None, Path]]:
+    """收集显式指定的文件或目录，返回 `{文件路径: (变更行集合, 相对路径判定基准目录)}`。"""
+    targets: dict[Path, tuple[set[int] | None, Path]] = {}
     for raw in raw_paths:
-        p = Path(raw)
+        p = Path(raw).resolve()
         if p.is_file():
-            targets[p] = None
+            targets[p] = (None, p.parent)
         elif p.is_dir():
+            # 以传入目录的父目录为基准：既剥离仓库外部祖先目录，又保留目录自身名称（如显式传入 `src`）
+            scan_base = p.parent
             for child in sorted(p.rglob("*")):
-                if child.is_file() and not should_skip_path(child):
-                    targets[child] = None
+                if child.is_file() and not should_skip_path(child, base_dir=scan_base):
+                    targets[child] = (None, scan_base)
     return targets
 
 
 # ---------- 编排与 CLI 入口 ----------
 
-def check_file(path: Path, changed_lines: set[int] | None) -> list[Issue]:
+def check_file(path: Path, changed_lines: set[int] | None, base_dir: Path | None = None) -> list[Issue]:
     """对单个文件依次执行适用的检查器。"""
-    if should_skip_path(path) or not path.is_file():
+    if should_skip_path(path, base_dir=base_dir) or not path.is_file():
         return []
     try:
         raw = path.read_bytes()
@@ -808,8 +1209,9 @@ def check_file(path: Path, changed_lines: set[int] | None) -> list[Issue]:
 
     issues: list[Issue] = []
     issues.extend(check_tab_indent(path, lines, changed_lines))
+    issues.extend(check_space_indent(path, text, lines, changed_lines))
     issues.extend(check_control_braces(path, text, lines, changed_lines))
-    issues.extend(check_java_rules(path, lines, changed_lines))
+    issues.extend(check_java_rules(path, text, lines, changed_lines))
     issues.extend(check_xml_inline_nesting(path, lines, changed_lines))
     issues.extend(check_privacy_leaks(path, lines, changed_lines))
     return sorted(issues, key=lambda item: (item.line, item.rule))
@@ -817,6 +1219,11 @@ def check_file(path: Path, changed_lines: set[int] | None) -> list[Issue]:
 
 def format_report(issues: list[Issue], checked_count: int) -> str:
     """生成人类与 AI 均易读的文本检查报告。"""
+    if checked_count == 0:
+        return (
+            "[WARN] 已检查 0 个文件，不能视为自检通过。"
+            "请确认 --cwd 指向目标项目，或显式传入本次改动路径；若改动已提交，改用 --base。"
+        )
     if not issues:
         return f"[PASS] 已检查 {checked_count} 个文件，未发现硬性规范或隐私违规。"
 
@@ -833,7 +1240,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="umuo-workstyle 代码规范与隐私自检工具")
     parser.add_argument("paths", nargs="*", help="显式指定要扫描的文件或目录")
     parser.add_argument("--cwd", help="指定目标仓库或工作目录（默认当前目录）")
-    parser.add_argument("--diff", action="store_true", help="扫描 git 工作区未提交改动与新文件")
+    parser.add_argument("--diff", action="store_true", help="扫描 git 工作区未提交改动与新文件（默认行为）")
     parser.add_argument("--staged", action="store_true", help="仅扫描 git 暂存区改动")
     parser.add_argument("--base", help="对比指定 git ref（如 origin/master）的改动")
     parser.add_argument("--json", action="store_true", help="以 JSON 格式输出检查结果")
@@ -851,36 +1258,47 @@ def main(argv: list[str] | None = None) -> int:
                 str((cwd / p) if not Path(p).is_absolute() else Path(p))
                 for p in args.paths
             ]
-            targets = collect_path_targets(resolved_paths)
+            path_entries = collect_path_targets(resolved_paths)
         elif args.staged:
-            targets = collect_git_targets("staged", None, cwd)
+            scan_base, git_targets = collect_git_targets("staged", None, cwd)
+            path_entries = {p: (lines, scan_base) for p, lines in git_targets.items()}
         elif args.base:
-            targets = collect_git_targets("diff", args.base, cwd)
+            scan_base, git_targets = collect_git_targets("diff", args.base, cwd)
+            path_entries = {p: (lines, scan_base) for p, lines in git_targets.items()}
         else:
-            targets = collect_git_targets("diff", None, cwd)
+            scan_base, git_targets = collect_git_targets("diff", None, cwd)
+            path_entries = {p: (lines, scan_base) for p, lines in git_targets.items()}
     except RuntimeError as exc:
         print(f"[ERROR] {exc}", file=sys.stderr)
         return 2
 
     all_issues: list[Issue] = []
     checked_count = 0
-    for path, changed_lines in sorted(targets.items()):
-        if should_skip_path(path):
+    for path, (changed_lines, effective_base) in sorted(path_entries.items()):
+        if should_skip_path(path, base_dir=effective_base):
             continue
         checked_count += 1
-        all_issues.extend(check_file(path, changed_lines))
+        all_issues.extend(check_file(path, changed_lines, base_dir=effective_base))
 
+    empty_scan = checked_count == 0
     if args.json:
         payload = {
-            "passed": len(all_issues) == 0,
+            "passed": (not empty_scan) and len(all_issues) == 0,
             "checked_files": checked_count,
             "issue_count": len(all_issues),
             "issues": [asdict(item) for item in all_issues],
         }
+        if empty_scan:
+            payload["warning"] = (
+                "已检查 0 个文件，不能视为自检通过。"
+                "请确认 --cwd 指向目标项目，或显式传入本次改动路径；若改动已提交，改用 --base。"
+            )
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(format_report(all_issues, checked_count))
 
+    if empty_scan:
+        return 2
     return 0 if not all_issues else 1
 
 

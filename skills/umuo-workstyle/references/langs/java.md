@@ -74,7 +74,7 @@ if (items.isEmpty()) {
 ```
 
 ### 4.3 多行中文 Javadoc、注解与导入
-- **所有类、接口、枚举、Record** 必须包含**多行中文 Javadoc**：`/**` 与 `*/` 独立成行，内容行以 `* ` 开头，严禁压缩成 `/** ... */` 单行形式或省略类注释。
+- **所有类、接口、枚举、Record**（含嵌套类型）必须包含**多行中文 Javadoc**：`/**` 与 `*/` 独立成行，内容行以 `* ` 开头，严禁压缩成 `/** ... */` 单行形式或省略类注释。Javadoc 紧挨类型声明，放在 `package` / `import` 之后。
 - 若项目启用了 `google-java-format` 等会把短注释压成单行的格式化插件，优先在配置中关闭 Javadoc 压缩（如 `<formatJavadoc>false</formatJavadoc>`），或写出包含职责与边界的多行说明以保持多行形态。
 - **声明注解**（如 `@Service`、`@Override`、`@Transactional`）放在声明上方且独立成行；参数与类型使用注解保留合法位置。
 - **严禁使用 `import xxx.*;` 或 `import static xxx.*;` 通配符导入**。
@@ -117,12 +117,9 @@ public class OrderService {
 </includes>
 ```
 
-## 5. 交付前检查与子 Agent 验收
+## 5. 交付前检查
 
 1. 运行项目已有的构建、测试、格式化或静态检查命令（如 `mvn test` / `gradle check`）。
-2. 运行本技能自带的规范自检脚本扫描本次改动：
-   ```bash
-   python3 <skill-dir>/scripts/check_style.py --diff
-   ```
-3. **启动独立子 Agent 验收**：把需求/验收标准、改动内容、测试结果与本卡片交给独立子 Agent 审查（核对需求完整性、真 OOP 分层、测试有效性与硬规范）；拿到 `APPROVED` 才交付，否则继续修复、重测并复验。
-4. 报告实际执行的检查、验收轮次与限制，确保新增与修改代码无上述红线违规。
+2. 按 `SKILL.md` 第 5 节，在目标项目根目录运行 `check_style.py`。
+3. 行为相关代码改动再按 `workflow-sdd-spike.md` 第 1.4 节启动独立子 Agent 验收，并核对本卡片中的 OOP 分层与硬规范。
+4. 报告实际执行的检查、验收轮次与限制。

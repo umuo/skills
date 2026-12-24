@@ -43,18 +43,15 @@ def filter_qualified_items(items: Sequence[Item], min_score: int = 60) -> list[I
 
 ## 3. 编码、类型与质量工具
 
-- **缩进与格式**：4 空格缩进，禁用 Tab；默认使用 **`ruff`** 做格式化（`ruff format`）与静态检查（`ruff check`），并在 `pyproject.toml` 中配置规则（如行宽、导入排序 `I`、常见错误 `E/F/B/UP`）。
+- **缩进与格式**：4 空格缩进，禁用 Tab（项目 `.editorconfig` 或格式化配置锁定其他宽度时沿用）；默认使用 **`ruff`** 做格式化（`ruff format`）与静态检查（`ruff check`），并在 `pyproject.toml` 中配置规则（如行宽、导入排序 `I`、常见错误 `E/F/B/UP`）。
 - **类型注解（Type Hints）**：公开函数、方法参数与返回值、数据结构字段默认补充清晰的类型注解（优先使用现代内置语法 `list[str]`、`dict[str, Any]`、`X | None`）。复杂配置或外部输入优先用 `dataclass` 或 `Pydantic` 建模，避免到处传递字段不明的裸 `dict`。
 - **错误处理**：捕获具体异常，避免裸 `except:` 或吞掉异常静默失败；面向用户的错误提示写清原因与下一步动作。
 - **中文文档与注释**：模块、类及核心函数写清晰的中文 docstring 说明职责与边界；复杂逻辑用中文注释解释“为什么这样做”，不复述代码字面意思。
 - **测试默认 `pytest`**：针对核心业务规则、数据解析、状态变化与修复的 Bug 编写 `pytest` 用例（通过 `uv run pytest` 执行）。
 
-## 4. 交付前检查与子 Agent 验收
+## 4. 交付前检查
 
 1. 运行格式化与检查：`uv run ruff check .`（或项目配置的检查命令）以及 `uv run pytest`。
-2. 运行本技能自带的规范自检脚本排查 Tab 与隐私路径/密钥泄露：
-   ```bash
-   python3 <skill-dir>/scripts/check_style.py --diff
-   ```
-3. **启动独立子 Agent 验收**：把需求/验收标准、改动内容、测试结果与本卡片交给独立子 Agent 审查（核对需求完整性、模块拆分不“拉一坨”、测试有效性与规范）；拿到 `APPROVED` 才交付，否则继续修复、重测并复验。
+2. 按 `SKILL.md` 第 5 节，在目标项目根目录运行 `check_style.py`，排查 Tab、非锁定的 2 空格缩进、隐私路径与密钥。
+3. 行为相关代码改动再按 `workflow-sdd-spike.md` 第 1.4 节启动独立子 Agent 验收，并核对本卡片中的模块拆分与测试有效性。
 4. 报告实际运行过的命令、通过结果、验收轮次及尚未覆盖的验证项。
